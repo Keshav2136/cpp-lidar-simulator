@@ -1,56 +1,106 @@
-# C++ LiDAR Simulator
+# C++ LIDAR Simulator
 
-![C++](https://img.shields.io/badge/C%2B%2B-00599C?style=for-the-badge&logo=cplusplus&logoColor=white)
+A dependency-free C++17 simulation of a 2D lidar scanner: analytic
+raycasting against wall segments, configurable field of view / beam
+count / max range, seeded Gaussian range noise, point-cloud generation,
+obstacle clustering, nearest-obstacle reporting, CSV export, and A*
+path planning over an occupancy grid built from a single scan.
 
-A C++ simulator for a LiDAR (Light Detection and Ranging) sensor — generating simulated range measurements and point-cloud data from a virtual environment for perception and mapping experiments.
+Everything is simulated in-process against a hand-built room. There is
+no sensor driver, no ROS, and no real point-cloud data.
 
-## 🛠️ Tech Stack
-- C++17
-- CMake (if included in the archive)
-- STL data structures and basic geometry/trigonometry
+## What it demonstrates
 
-## 📦 Project Archive
-The full source code is provided in `cpp-lidar-simulator.zip` in this repository. Download and unzip it to explore or run the project.
+- **Ray-segment intersection** for exact ranges against wall segments
+  and axis-aligned boxes (`Environment::raycast`), with max-range
+  "no return" handling.
+- **Scan generation**: beams spread over a configurable FOV (360 degrees
+  by default) centred on the sensor heading, optional Gaussian noise
+  with a fixed seed so runs are reproducible.
+- **Point cloud**: world-frame endpoints for every returned beam, plus
+  CSV export (`x,y,range,bearing_deg`) for plotting elsewhere.
+- **Obstacle clustering**: Euclidean clustering (breadth-first search
+  over a spatial bucket grid) groups points within a gap threshold,
+  with centroid, nearest distance and bearing per cluster, so crates
+  separate cleanly from the room walls.
+- **Occupancy grid from one scan**: free space carved along each beam,
+  endpoints marked occupied, everything behind obstacles left
+  unobserved (occlusion is visible in the demo map).
+- **A\* planning on the scan grid**: occupied cells blocked, free cells
+  cost 1, unobserved cells cost 2.5, so the route prefers space the
+  lidar has actually seen.
 
-## 🚀 Getting Started
+## Build and run
 
-### Prerequisites
-- C++17 compiler (GCC or Clang)
-- CMake 3.5 or newer (if the archive includes `CMakeLists.txt`)
-- Any additional dependencies listed in `CMakeLists.txt`
+With CMake:
 
-### 1. Unzip the project
-```bash
-unzip cpp-lidar-simulator.zip
-cd cpp-lidar-simulator
-```
-If the extracted folder has a different name, `cd` into that folder.
-
-### 2. Build with CMake
-```bash
+```sh
 cmake -S . -B build
-cmake --build build -j
-```
-If there is no `CMakeLists.txt`, compile the sources directly, for example:
-
-```bash
-g++ -std=c++17 -O2 -o lidar-simulator src/*.cpp
-```
-Adjust the source paths to match the archive layout.
-
-### 3. Run tests (if included)
-```bash
-ctest --test-dir build
+cmake --build build
+./build/lidar_sim
 ```
 
-### 4. Run the simulator
-```bash
-./build/cpp-lidar-simulator
-```
-If the executable has a different name, run the binary produced in the `build` folder (or `./lidar-simulator` if you compiled it directly). This is a console simulation, so it does not open a network port; check the source or config files in the archive for parameters such as angular resolution, max range, and noise settings.
+Or directly with g++:
 
-## 👤 Author
-**Keshav Sharma** — Software Engineer
-- GitHub: https://github.com/Keshav2136
-- Portfolio: https://developer.fluxiondynamic.com
-- LinkedIn: https://www.linkedin.com/in/keshav2136
+```sh
+g++ -std=c++17 -O2 -Wall -Wextra -Isrc src/Lidar.cc src/main.cc -o lidar_sim
+./lidar_sim
+```
+
+## Tests
+
+```sh
+cmake -S . -B build && cmake --build build && ctest --test-dir build
+# or
+g++ -std=c++17 -O2 -Wall -Wextra -Isrc src/Lidar.cc tests/test_lidar.cc -o test_lidar
+./test_lidar
+```
+
+Tests cover exact raycast distances, max-range capping, all-beams-return
+in a closed room, short-range dropouts, deterministic seeded noise and
+its magnitude bound, nearest obstacle, clustering separating the shelf
+from the walls, A* path validity on the scan grid, and CSV shape.
+
+## Example output
+
+```
+Scan: 360 beams, 346 returns, 14 no-return
+Nearest obstacle: 1.97 m at bearing -174 degrees
+
+Obstacle clusters (nearest first):
+id     points   centroid (x, y)    nearest distance
+0      287      ( 2.12,  6.00)      1.97 m
+1      29       ( 6.00,  6.00)      3.96 m
+2      15       (10.00,  2.75)      8.27 m
+3      13       (10.02,  9.42)      8.38 m
+...
+A* path: 41 cells, cost 67.0 (unobserved cells cost 2.5)
+```
+
+## Layout
+
+```
+src/Lidar.h / src/Lidar.cc  environment, raycasting, scan, clustering,
+                            occupancy grid, A*, CSV export
+src/main.cc                 room + boxes demo, clusters, map + path printout
+tests/test_lidar.cc         self-contained checks, no test framework needed
+```
+
+## Limitations (read before trusting the scan)
+
+- 2D only: real automotive/robotics lidars are 3D (multiple elevation
+  channels). There is no intensity/reflectivity, no beam divergence,
+  no multi-return, and no motion distortion during a sweep.
+- Walls are infinitely thin line segments with perfect reflectivity:
+  no material absorption, specular dropouts, glass, rain/fog effects,
+  or minimum-range blind zone beyond the noise clamp.
+- Noise is simple zero-mean Gaussian on range; real sensors have
+  range-dependent and incidence-angle-dependent error.
+- Clustering is plain Euclidean clustering in 2D. Production
+  perception adds ground removal, tracking and classification; none of
+  that is here, and clusters here can still merge objects that touch
+  or split one object whose returns are sparse at long range.
+- The occupancy grid comes from a single scan at a known pose. There is
+  no pose estimation, no scan accumulation, and unobserved cells are
+  treated as traversable at extra cost, so an A* path is not guaranteed
+  collision-free in the true room.
